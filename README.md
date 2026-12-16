@@ -1,15 +1,24 @@
-# GameTimePlayer / Game Time Coach — partial development snapshot
+# Game Time Player and Coach
 
-Based on the supplied Tournament Scores Java Android project, retaining its native screens and bundled JavaScript report engine. Two Gradle product flavors have distinct application IDs. No changes to the original ZIP.
+## Download an Android app
 
-## Build on Windows
-Open this directory in Android Studio with JDK 17 and Android SDK 36. From its terminal run `gradlew.bat assemblePlayerDebug assembleCoachDebug`. Expected outputs are `app/build/outputs/apk/player/debug/app-player-debug.apk` and `app/build/outputs/apk/coach/debug/app-coach-debug.apk`. These paths are expected, not verified builds. Linux/macOS: `bash gradlew assemblePlayerDebug assembleCoachDebug`.
+Sign in to GitHub with an account invited to this private repository. Open Releases, select the latest test release and expand Assets.
 
-## Implemented in source (not device tested)
-Local editable profiles, generated UUID, player profile share via Android share sheet, tournament-specific division/category selection, filtered scores/standings/brackets/player totals, current-tournament personal stats matched by exact player ID. Existing tournament import, cached single tournament, report folder/Dropbox/shared viewer support retained. Dropbox token remains session-only. Coach flavor has a local coach profile and filtered viewer, not a functional roster inbox.
+- Players download GameTime-player-debug.apk to view scores and send a profile to a coach.
+- Coaches download GameTime-coach-debug.apk to manage team rosters and import player profiles.
 
-## Data contract
-Existing tournament export unchanged: tournament.id, games, teams, fields, divisions, categories, builderResults. Categories reference divisionId; games reference divisionId and categoryId. Roster members use id; report event metadata references playerId. The generated UUID must be used as the roster member id by the organizer for personal stats to match. The new profile share envelope is separate from tournament JSON, with type gameTimePlayerProfile, version 1, id, name, number, division, category, team, league, primaryPosition, secondaryPosition. It is an unverified local export, not an authenticated request. No DOB or contact details exported.
+You can install both on the same phone. Open the downloaded APK and choose Install or Update. If Android reports a signature conflict, stop and ask the organizer for a matching build. Uninstalling may erase local data. The source ZIP is for developers.
 
-## Missing / release blockers
-No authenticated accounts, recovery, photo, DOB, guardian consent, coach request acceptance, roster builder, organizer approval, cross-device private sync, multi-tournament history, eligibility enforcement, or end-to-end integration. Do not deploy to youth users until these are implemented and tested. Viewer selection is a local display filter, not access control. Existing tournament feed may contain other divisions in its local cache. No APK produced: this environment has no Android SDK and cannot resolve Gradle download host. JavaScript syntax checked only; Java compilation and Android runtime unverified.
+## Share a profile
+
+In Player, save your name under Edit profile. Open the menu and select Send Profile to Coach. Review your details, then choose Send to Coach or Save Profile File. The photo stays on your device.
+
+In Coach, select the destination roster, open Edit Roster and choose Import Player Profile. Review the player before confirming. Local roster changes do not update Tournament Builder automatically.
+
+## Build
+
+Use the Gradle wrapper with the Android SDK. On Windows run:
+
+    .\gradlew.bat :app:assemblePlayerDebug :app:assembleCoachDebug
+
+Keep the same signing key for updates. Debug APKs are for testing.
