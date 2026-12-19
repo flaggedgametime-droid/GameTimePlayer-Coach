@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private String tournamentId(){return tournament.optJSONObject("tournament").optString("id");}
     private void restoreLock(){division=getPreferences(0).getString("division:"+tournamentId(),"");category=getPreferences(0).getString("category:"+tournamentId(),"");}
     private boolean ready, foreground, loading, busy;
+    private String pendingIncomingJson;
     private int generation;
     private int syncFailures=0;
     private void schedulePoll(){
@@ -112,14 +113,41 @@ public final class MainActivity extends Activity {
                     try {
                         String raw = ReportSource.read(getContentResolver().openInputStream(fileUri), 8 * 1024 * 1024);
                         runOnUiThread(() -> {
-                            if (raw.contains("\"teams\"") || raw.contains("\"roster\"")) preview(raw);
-                            else importPlayerProfileJson(raw);
+                            if (!ready) {
+                                pendingIncomingJson = raw;
+                                return;
+                            }
+                            dispatchIncomingJson(raw);
                         });
                     } catch (Exception e) {
                         runOnUiThread(() -> notice("Failed to open file: " + e.getMessage()));
                     }
                 });
             }
+        }
+    }
+
+    private boolean isTournamentPackage(String raw) {
+        try {
+            JSONObject document = new JSONObject(raw.trim().replaceFirst("^\\uFEFF", ""));
+            return document.optJSONObject("tournament") != null && document.optJSONArray("games") != null;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private void dispatchIncomingJson(String raw) {
+        try {
+            JSONObject document = new JSONObject(raw.trim().replaceFirst("^\\uFEFF", ""));
+            if (document.optJSONObject("tournament") != null && document.optJSONArray("games") != null) {
+                load(raw, true);
+            } else if (document.has("teams") || document.has("roster")) {
+                preview(raw);
+            } else {
+                importPlayerProfileJson(raw);
+            }
+        } catch (Exception error) {
+            notice("Failed to open file: " + error.getMessage());
         }
     }
 
@@ -153,6 +181,12 @@ public final class MainActivity extends Activity {
         model.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView web, String url) {
                 ready=true;if(profilePage)render(false);
+                String incoming = pendingIncomingJson;
+                pendingIncomingJson = null;
+                if (incoming != null && isTournamentPackage(incoming)) {
+                    dispatchIncomingJson(incoming);
+                    return;
+                }
                 try {
                     File cacheFile = getFileStreamPath("tournament.json");
                     if (cacheFile.exists() && cacheFile.length() > 0) {
@@ -160,9 +194,11 @@ public final class MainActivity extends Activity {
                     } else {
                         scan();
                     }
+                    if (incoming != null) dispatchIncomingJson(incoming);
                 } catch (Exception error) {
                     status("Offline cache recovery failed: " + error.getMessage() + ". Scanning source...");
                     scan();
+                    if (incoming != null) dispatchIncomingJson(incoming);
                 }
             }
         });
