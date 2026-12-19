@@ -5,6 +5,8 @@ import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.Outline;
+import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.provider.Settings;
@@ -14,6 +16,8 @@ import android.text.InputType;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
+import android.text.method.PasswordTransformationMethod;
+import android.text.method.HideReturnsTransformationMethod;
 import androidx.core.content.FileProvider;
 import org.json.*;
 import java.io.*;
@@ -60,6 +64,7 @@ public final class MainActivity extends Activity {
     private final Set<String> updatedGames=new HashSet<>();
     private final Map<String,String> pending=new LinkedHashMap<>();
     private final TeamLogos teamLogos=new TeamLogos();
+    private GestureDetector gestureDetector;
     private WebView model;
     private JSONObject tournament, ranks;
     private LinearLayout shell, content;
@@ -69,11 +74,12 @@ public final class MainActivity extends Activity {
     private String sharedEndpoint="", lastSharedSnapshot="";
     private String token="", dropboxPath="/Game Reports", sourceMessage="Choose a report source";
     private String division="", field="", query="", logQuery="", tab="Scores", selectedGame="", selectedRosterTeam="";
-    private boolean appUnlocked=false;
+    private boolean appUnlocked=false, authRegistration;
     private String category="";
     private boolean profilePage=true,editingRoster;
     private String section="Profile";
     private String pendingExportTeamId="";
+    private EditText loginPassword;
     private String lock(){return coach()?getPreferences(0).getString("profile:teamId",""):"";}
     private void page(String name){
         section=name;editingRoster=false;profilePage=true;selectedGame="";selectedRosterTeam="";render(false);
@@ -84,6 +90,7 @@ public final class MainActivity extends Activity {
         return getPreferences(0);
     }
     private boolean coach(){return getPackageName().endsWith("gametimecoach");}
+    private boolean organizer(){return getPackageName().endsWith("gametimeorganizer");}
     private String tournamentId(){return tournament.optJSONObject("tournament").optString("id");}
     private void restoreLock(){division=getPreferences(0).getString("division:"+tournamentId(),"");category=getPreferences(0).getString("category:"+tournamentId(),"");}
     private boolean ready, foreground, loading, busy;
@@ -159,19 +166,38 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if(state!=null)pendingPlayerJson=state.getString("pendingPlayerJson");
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        checkPasscodeOnLaunch();
+        gestureDetector=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent event){return true;}
+            @Override public boolean onFling(MotionEvent start,MotionEvent end,float velocityX,float velocityY){
+                if(!organizer()||profilePage||!selectedGame.isEmpty()||tournament==null)return false;
+                float dx=end.getX()-start.getX(),dy=end.getY()-start.getY();
+                if(Math.abs(dx)<dp(80)||Math.abs(dx)<Math.abs(dy)*1.3f)return false;
+                swipeOrganizerDivision(dx<0?1:-1);
+                return true;
+            }
+        });
+        if(state!=null){
+            pendingPlayerJson=state.getString("pendingPlayerJson");
+            appUnlocked=state.getBoolean("appUnlocked",false);
+            profilePage=state.getBoolean("profilePage",true);
+            section=state.getString("section","Profile");
+            editingRoster=state.getBoolean("editingRoster",false);
+            selectedRosterTeam=state.getString("rosterTeam","");
+        }
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        migrateLegacyPasscode();
         sharedEndpoint=getPreferences(0).getString("sharedViewer","");
         token=securePrefs().getString("dropboxToken","");
         String savedFolder=getPreferences(0).getString("folder","");
         if (!savedFolder.isEmpty()) folder=Uri.parse(savedFolder);
         if (state!=null) {
-            division=state.getString("division",""); field=state.getString("field","");
-            query=state.getString("query",""); tab=state.getString("tab","Scores"); selectedGame=state.getString("game","");
+            division=state.getString("division",""); category=state.getString("category",""); field=state.getString("field","");
+            query=state.getString("query",""); logQuery=state.getString("logQuery","");
+            tab=state.getString("tab","Scores"); selectedGame=state.getString("game","");
         }
+        getPreferences(0).edit().putString("profile:role",organizer()?"organizer":coach()?"coach":"player").apply();
         handleIncomingIntent(getIntent());
         render(false);
         model=new WebView(this);
@@ -208,13 +234,33 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         if(pendingPlayerJson!=null)state.putString("pendingPlayerJson",pendingPlayerJson);
-        state.putString("division",division); state.putString("field",field); state.putString("query",query);
+        state.putBoolean("appUnlocked",appUnlocked); state.putBoolean("profilePage",profilePage);
+        state.putString("section",section); state.putBoolean("editingRoster",editingRoster);
+        state.putString("rosterTeam",selectedRosterTeam);
+        state.putString("division",division); state.putString("category",category);
+        state.putString("field",field); state.putString("query",query); state.putString("logQuery",logQuery);
         state.putString("tab",tab); state.putString("game",selectedGame);
     }
 
-    @Override protected void onStart(){super.onStart(); foreground=true; syncFailures=0; clock.post(poll);}
-    @Override protected void onStop(){foreground=false; clock.removeCallbacks(poll); super.onStop();}
+    @Override protected void onStart(){super.onStart(); foreground=true; syncFailures=0; clock.post(poll); if(!appUnlocked)render(false);}
+    @Override protected void onStop(){foreground=false;if(isFinishing())appUnlocked=false;clock.removeCallbacks(poll);super.onStop();}
     @Override protected void onDestroy(){io.shutdownNow(); teamLogos.close(); model.destroy(); super.onDestroy();}
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(gestureDetector!=null)gestureDetector.onTouchEvent(event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void swipeOrganizerDivision(int step){
+        List<JSONObject> divisions=objects(tournament,"divisions");
+        if(divisions.isEmpty())return;
+        int current=0;
+        for(int i=0;i<divisions.size();i++)if(division.equals(divisions.get(i).optString("id"))){current=i+1;break;}
+        int next=Math.floorMod(current+step,divisions.size()+1);
+        division=next==0?"":divisions.get(next-1).optString("id");
+        category="";field="";query="";selectedGame="";
+        getPreferences(0).edit().putString("division:"+tournamentId(),division).putString("category:"+tournamentId(),"").apply();
+        render(false);
+    }
 
     private interface JsonAction {void run(JSONObject value) throws Exception;}
     private void evaluate(String expression, JsonAction action) {
@@ -264,7 +310,7 @@ public final class MainActivity extends Activity {
     }
 
     private void scan() {
-        if (!ready || !foreground || loading || busy) return;
+        if (!appUnlocked || !ready || !foreground || loading || busy) return;
         if (!sharedEndpoint.isEmpty()) {scanShared(); return;}
         if (tournament==null || (folder==null && token.isEmpty())) return;
         busy=true;
@@ -572,7 +618,15 @@ public final class MainActivity extends Activity {
         String a=game.optString("homeTeamName","TBD"), b=game.optString("awayTeamName","TBD");
         return score==null?a+" vs "+b:a+" "+score.optInt("home")+" – "+score.optInt("away")+" "+b;
     }
-    private boolean divisionMatches(JSONObject item){return !division.isEmpty()&&!category.isEmpty()&&division.equals(item.optString("divisionId"))&&category.equals(item.has("categoryId")?item.optString("categoryId"):item.optString("id"));}
+    private boolean divisionMatches(JSONObject item){
+        if(organizer()){
+            if(!division.isEmpty()&&!division.equals(item.optString("divisionId")))return false;
+            String itemCategory=item.has("categoryId")?item.optString("categoryId"):item.optString("id");
+            return category.isEmpty()||category.equals(itemCategory);
+        }
+        return !division.isEmpty()&&!category.isEmpty()&&division.equals(item.optString("divisionId"))&&
+            category.equals(item.has("categoryId")?item.optString("categoryId"):item.optString("id"));
+    }
     private void selectFilter(String key,String title,java.util.function.Consumer<String> action){
         List<JSONObject> options=objects(tournament,key);
         String[] labels=new String[options.size()+1];labels[0]="All "+key;
@@ -583,6 +637,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render(boolean keepScroll){
+        if(!appUnlocked){showLoginScreen();return;}
         if(keepScroll&&profilePage&&(section.equals("Edit profile")||section.equals("Settings")))return;
         applyTournamentTheme();
         int y=keepScroll&&scroll!=null?scroll.getScrollY():0;
@@ -624,8 +679,8 @@ public final class MainActivity extends Activity {
             else dashboard();
             return;
         }
-        if(tournament==null){label(content,"Open ☰ and choose Import tournament to begin.",19,INK,true);return;}
-        if(!divisionMatches(byId("categories",category))){button(content,"Choose division and category",this::chooseLock);return;}
+        if(tournament==null){label(content,organizer()?"Open ☰ and choose a tournament report source to begin.":"Open ☰ and choose Import tournament to begin.",19,INK,true);return;}
+        if(!organizer()&&!divisionMatches(byId("categories",category))){button(content,"Choose division and category",this::chooseLock);return;}
         if(!selectedGame.isEmpty()&&divisionMatches(byId("games",selectedGame))){
             details(byId("games",selectedGame));
         }else if(coach()&&!selectedRosterTeam.isEmpty()){
@@ -633,7 +688,7 @@ public final class MainActivity extends Activity {
         }else {
             label(content,tournament.optJSONObject("tournament").optString("name"),18,INK,true);
             List<JSONObject> games=objects(tournament,"games").stream().filter(this::divisionMatches).collect(java.util.stream.Collectors.toList());
-            switch(tab){case "Standings"->standings();case "Bracket"->bracket(games);case "Player stats"->showPlayerTotals();case "Rosters"->rosterManagement();default->scores(games);}
+            switch(tab){case "Tournament Log"->tournamentLog(games);case "Standings"->standings();case "Bracket"->bracket(games);case "Player stats"->showPlayerTotals();case "Rosters"->rosterManagement();default->scores(games);}
         }
         ScrollView pane=scroll;pane.post(()->pane.scrollTo(0,y));
         if (!keepScroll) animateContent(content, 8);
@@ -645,16 +700,27 @@ public final class MainActivity extends Activity {
         if(!profilePage)tab=page;
         selectedGame="";selectedRosterTeam="";render(false);
     }
+    private void openHome(){if(organizer())navigate("Tournament Log");else page("Profile");}
     private void openMenu(android.view.View anchor,boolean views){
         PopupMenu popup=new PopupMenu(this,anchor);
         var menu=popup.getMenu();
         java.util.function.BiConsumer<String,Runnable> add=(name,action)->
             menu.add(name).setOnMenuItemClickListener(item->{action.run();return true;});
         if(views){
-            for(String page:new String[]{"Scores","Standings","Bracket","Player stats"}){
+            String[] pages=organizer()?new String[]{"Tournament Log","Scores","Standings","Bracket","Player stats"}:
+                new String[]{"Scores","Standings","Bracket","Player stats"};
+            for(String page:pages){
                 add.accept(page,()->navigate(page));
                 menu.getItem(menu.size()-1).setCheckable(true).setChecked(!profilePage&&tab.equals(page));
             }
+        }else if(organizer()){
+            if(!selectedGame.isEmpty())add.accept("Back to Tournament Log",()->navigate("Tournament Log"));
+            add.accept("Tournament Log",()->navigate("Tournament Log"));
+            add.accept("Import tournament",()->picker(false));
+            add.accept("Report source",this::reportSettings);
+            add.accept("Settings",()->page("Settings"));
+            if(tournament!=null)add.accept(division.isEmpty()?"All divisions and categories":"Change division and category",this::chooseLock);
+            if(sourceMessage!=null&&!sourceMessage.isBlank())menu.add(sourceMessage).setEnabled(false);
         }else{
             if(!selectedGame.isEmpty())add.accept("Back to "+tab,()->navigate(tab));
             add.accept(coach()?"Team profile":"Profile",()->page("Profile"));
@@ -719,11 +785,27 @@ public final class MainActivity extends Activity {
     }
     private void chooseLock(){
         List<JSONObject> choices=objects(tournament,"categories");
-        String[] labels=new String[choices.size()];
-        for(int i=0;i<choices.size();i++){JSONObject c=choices.get(i);labels[i]=byId("divisions",c.optString("divisionId")).optString("name")+" / "+c.optString("name");}
+        int offset=organizer()?1:0;
+        String[] labels=new String[choices.size()+offset];
+        if(organizer())labels[0]="All divisions and categories";
+        for(int i=0;i<choices.size();i++){JSONObject c=choices.get(i);labels[i+offset]=byId("divisions",c.optString("divisionId")).optString("name")+" / "+c.optString("name");}
         new AlertDialog.Builder(this).setTitle("Select tournament division and category").setItems(labels,(d,i)->{
-            JSONObject c=choices.get(i);division=c.optString("divisionId");category=c.optString("id");selectedGame="";field="";query="";
+            if(organizer()&&i==0){division="";category="";}
+            else {JSONObject c=choices.get(i-offset);division=c.optString("divisionId");category=c.optString("id");}
+            selectedGame="";field="";query="";
             getPreferences(0).edit().putString("division:"+tournamentId(),division).putString("category:"+tournamentId(),category).apply();render(false);
+        }).show();
+    }
+    private void chooseOrganizerDivision(){
+        List<JSONObject> choices=objects(tournament,"divisions");
+        String[] labels=new String[choices.size()+1];
+        labels[0]="All divisions";
+        for(int i=0;i<choices.size();i++)labels[i+1]=choices.get(i).optString("name");
+        new AlertDialog.Builder(this).setTitle("Select division").setItems(labels,(d,i)->{
+            division=i==0?"":choices.get(i-1).optString("id");
+            category="";selectedGame="";field="";query="";
+            getPreferences(0).edit().putString("division:"+tournamentId(),division).putString("category:"+tournamentId(),"").apply();
+            render(false);
         }).show();
     }
     private void profile(){
@@ -774,28 +856,8 @@ public final class MainActivity extends Activity {
         }
         label(content,"Settings",22,INK,true);
         sourceStatus=label(content,sourceMessage,14,MUTED,false);
-        String passcode=securePrefs().getString("app_passcode","");
-        button(content,"App Passcode: "+(passcode.isEmpty()?"Disabled":"Set (Tap to change)"),()->{
-            EditText passInput=new EditText(this);passInput.setSingleLine();
-            passInput.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-            new AlertDialog.Builder(this).setTitle("App Passcode Protection")
-                .setMessage("Enter numeric passcode (or clear to disable)")
-                .setView(passInput)
-                .setNeutralButton("Disable",(d,w)->{
-                    securePrefs().edit().remove("app_passcode").apply();
-                    status("Passcode disabled");
-                    render(false);
-                })
-                .setPositiveButton("Set Passcode",(d,w)->{
-                    String pass=passInput.getText().toString().trim();
-                    if(!pass.isEmpty()){
-                        securePrefs().edit().putString("app_passcode",pass).apply();
-                        appUnlocked=true;
-                        status("Passcode updated");
-                    }
-                    render(false);
-                }).show();
-        });
+        boolean passwordSet=!securePrefs().getString("auth_password_hash","").isEmpty();
+        button(content,"Login Password: "+(passwordSet?"Set (Tap to change)":"Not set"),this::setupPasswordDialog);
 
         boolean contrastMode=prefs.getBoolean("highContrast",false);
         button(content,"High contrast mode: "+(contrastMode?"ON":"OFF"),()->{
@@ -828,6 +890,29 @@ public final class MainActivity extends Activity {
         if(empty)label(content,"No games match these filters.",16,MUTED,false);
     }
 
+    private void tournamentLog(List<JSONObject> games){
+        label(content,"Tournament Log",22,heading,true);
+        String selectedDivisionName=division.isEmpty()?"All divisions":byId("divisions",division).optString("name","Selected division");
+        button(content,"Division: "+selectedDivisionName+" ▾",this::chooseOrganizerDivision);
+        label(content,"Swipe left or right to change divisions.",13,MUTED,false);
+        List<JSONObject> categories=objects(tournament,"categories").stream()
+            .filter(this::divisionMatches).collect(java.util.stream.Collectors.toList());
+        StringJoiner names=new StringJoiner(" · ");
+        for(JSONObject item:categories){
+            String divisionName=byId("divisions",item.optString("divisionId")).optString("name");
+            names.add(divisionName.isBlank()?item.optString("name"):divisionName+" / "+item.optString("name"));
+        }
+        label(content,"Divisions and categories ("+categories.size()+")",16,heading,true);
+        if(names.length()>0)label(content,names.toString(),14,MUTED,false);
+        label(content,"Games ("+games.size()+")",18,heading,true);
+        if(games.isEmpty()){
+            label(content,"No games in this tournament view yet.",16,MUTED,false);
+            return;
+        }
+        games.sort(Comparator.comparingLong(game->game.optLong("scheduledTimeMillis",Long.MAX_VALUE)));
+        for(JSONObject game:games)card(game,"");
+    }
+
     private GradientDrawable surface(int fill,int stroke,int radius){
         var drawable=new GradientDrawable();
         drawable.setColor(fill);
@@ -844,7 +929,12 @@ public final class MainActivity extends Activity {
     }
 
     private void card(JSONObject game,String round){
-        String category=byId("categories",game.optString("categoryId")).optString("name");
+        JSONObject categoryItem=byId("categories",game.optString("categoryId"));
+        String category=categoryItem.optString("name");
+        if(organizer()){
+            String divisionName=byId("divisions",categoryItem.optString("divisionId")).optString("name");
+            if(!divisionName.isBlank())category=divisionName+" / "+category;
+        }
         var panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(14),dp(10),dp(14),dp(10));
@@ -963,6 +1053,11 @@ public final class MainActivity extends Activity {
 
     private void details(JSONObject game){
         if(!game.has("id")){label(content,"This matchup is no longer scheduled.",16,MUTED,false);return;}
+        if(organizer()){
+            JSONObject item=byId("categories",game.optString("categoryId"));
+            String divisionName=byId("divisions",item.optString("divisionId")).optString("name");
+            label(content,divisionName+" / "+item.optString("name"),14,heading,true);
+        }
         label(content,date(game)+" · "+fieldName(game),16,heading,true);
         LinearLayout scoreboard=new LinearLayout(this);
         scoreboard.setOrientation(LinearLayout.VERTICAL);
@@ -1040,6 +1135,11 @@ public final class MainActivity extends Activity {
     private void showPlayerTotals(){
         LinearLayout destination=content;
         label(destination,"Player stats",19,heading,true);
+        if(organizer()){
+            String selectedDivisionName=division.isEmpty()?"All divisions":byId("divisions",division).optString("name","Selected division");
+            button(destination,"Division: "+selectedDivisionName+" ▾",this::chooseOrganizerDivision);
+            label(destination,"Swipe left or right to change divisions.",13,MUTED,false);
+        }
         evaluate("playerTotals("+JSONObject.quote(division)+","+JSONObject.quote(category)+")", stats -> {
             if(destination==content)showPlayerStats(destination,stats);
         });
@@ -1068,33 +1168,180 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed(){
-        if(profilePage&&!section.equals("Profile")){page("Profile");}
+        if(!appUnlocked){finish();return;}
+        if(profilePage&&!section.equals("Profile")){if(organizer())navigate("Tournament Log");else page("Profile");}
+        else if(organizer()&&profilePage){navigate("Tournament Log");}
         else if(!selectedGame.isEmpty()){selectedGame="";render(false);}
         else if(!selectedRosterTeam.isEmpty()){selectedRosterTeam="";render(false);}
+        else if(organizer()&&!tab.equals("Tournament Log")){tab="Tournament Log";render(false);}
+        else if(organizer())finish();
         else if(!tab.equals("Scores")){tab="Scores";render(false);}
-        else super.onBackPressed();
+        else finish();
+    }
+
+    private void migrateLegacyPasscode(){
+        var prefs=securePrefs();
+        String legacy=prefs.getString("app_passcode","").trim();
+        if(!legacy.isEmpty()&&prefs.getString("auth_password_hash","").isEmpty()){
+            try{
+                byte[] salt=PasswordAuth.newSalt();
+                byte[] hash=PasswordAuth.hash(legacy,salt);
+                prefs.edit()
+                    .putString("auth_password_salt",android.util.Base64.encodeToString(salt,android.util.Base64.NO_WRAP))
+                    .putString("auth_password_hash",android.util.Base64.encodeToString(hash,android.util.Base64.NO_WRAP))
+                    .remove("app_passcode").apply();
+            }catch(Exception ignored){prefs.edit().remove("app_passcode").apply();}
+        }
     }
 
     private void checkPasscodeOnLaunch(){
-        String passcode=securePrefs().getString("app_passcode","");
-        if(passcode.isEmpty() || appUnlocked) return;
-        EditText input=new EditText(this);
-        input.setSingleLine();
-        input.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this)
-            .setTitle("Enter App Passcode")
-            .setMessage("Protected information. Enter passcode to unlock.")
-            .setView(input)
-            .setCancelable(false)
-            .setPositiveButton("Unlock",(d,w)->{
-                if(input.getText().toString().trim().equals(passcode)){
-                    appUnlocked=true;
-                    status("App unlocked");
-                    render(false);
-                }else{
-                    status("Incorrect passcode. Try again.");
-                    checkPasscodeOnLaunch();
-                }
+        if(appUnlocked)return;
+        showLoginScreen();
+    }
+
+    private void showLoginScreen(){
+        ScrollView page=new ScrollView(this);
+        page.setFillViewport(true);
+        page.setBackgroundResource(R.drawable.login_field_background);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(18),dp(10),dp(18),dp(16));
+        page.addView(root,new FrameLayout.LayoutParams(-1,-2));
+
+        ImageView gameTime=new ImageView(this);gameTime.setImageResource(R.drawable.login_game_time_logo);
+        gameTime.setAdjustViewBounds(true);gameTime.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        root.addView(gameTime,new LinearLayout.LayoutParams(-1,dp(92)));
+
+        ImageView portrait=new ImageView(this);portrait.setImageResource(android.R.drawable.ic_menu_myplaces);
+        portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);portrait.setPadding(dp(14),dp(14),dp(14),dp(14));
+        int portraitSize=Math.min(dp(210),Math.round(getResources().getDisplayMetrics().widthPixels*0.58f));
+        GradientDrawable ring=surface(0x26ffffff,0xffffd000,portraitSize/2);
+        portrait.setBackground(ring);
+        root.addView(portrait,new LinearLayout.LayoutParams(portraitSize,portraitSize));
+
+        String photo=getPreferences(0).getString("profile:photoUri","");
+        if(!photo.isEmpty()){
+            try{
+                Uri uri=Uri.parse(photo);BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=2;
+                try(InputStream stream=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,options);}
+                try(InputStream stream=getContentResolver().openInputStream(uri)){portrait.setImageBitmap(BitmapFactory.decodeStream(stream));}
+            }catch(Exception ignored){}
+        }
+
+        TextView role=label(root,organizer()?"Organizer Login":coach()?"Coach Login":"Player Login",25,Color.WHITE,true);
+        role.setGravity(Gravity.CENTER);role.setPadding(0,dp(10),0,dp(16));
+
+        loginPassword=new EditText(this);loginPassword.setSingleLine();loginPassword.setHint("Enter Password");
+        loginPassword.setTextColor(Color.WHITE);loginPassword.setHintTextColor(0xffe7e7e7);
+        loginPassword.setTypeface(Typeface.DEFAULT);loginPassword.setTextSize(20);
+        loginPassword.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        loginPassword.setPadding(dp(18),dp(12),dp(58),dp(12));
+
+        FrameLayout passwordFrame=new FrameLayout(this);passwordFrame.setBackground(surface(0xB9000000,Color.WHITE,dp(18)));
+        passwordFrame.addView(loginPassword,new FrameLayout.LayoutParams(-1,dp(58),Gravity.CENTER));
+        ImageButton eye=new ImageButton(this);eye.setImageResource(android.R.drawable.ic_menu_view);
+        eye.setScaleType(ImageView.ScaleType.CENTER);eye.setBackgroundColor(Color.TRANSPARENT);
+        eye.setContentDescription("Show password");
+        eye.setOnClickListener(v->{
+            boolean hidden=loginPassword.getTransformationMethod() instanceof PasswordTransformationMethod;
+            loginPassword.setTransformationMethod(hidden?HideReturnsTransformationMethod.getInstance():PasswordTransformationMethod.getInstance());
+            eye.setContentDescription(hidden?"Hide password":"Show password");loginPassword.setSelection(loginPassword.length());
+        });
+        FrameLayout.LayoutParams eyeParams=new FrameLayout.LayoutParams(dp(58),dp(58),Gravity.CENTER_VERTICAL|Gravity.END);passwordFrame.addView(eye,eyeParams);
+        root.addView(passwordFrame,new LinearLayout.LayoutParams(-1,dp(58)));
+
+        Button login=new Button(this);login.setText("Login  ›");login.setAllCaps(false);login.setTextSize(26);login.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        login.setTextColor(Color.WHITE);login.setBackground(surface(0xE50d1727,0xffffd000,dp(28)));
+        LinearLayout.LayoutParams loginParams=new LinearLayout.LayoutParams(-1,dp(64));loginParams.topMargin=dp(18);root.addView(login,loginParams);
+        login.setOnClickListener(v->attemptLogin(loginPassword.getText().toString()));
+
+        Button forgot=new Button(this);forgot.setText("Forgot Password?");forgot.setAllCaps(false);forgot.setTextSize(18);forgot.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        forgot.setTextColor(Color.WHITE);forgot.setBackgroundColor(Color.TRANSPARENT);forgot.setOnClickListener(v->forgotPasswordDialog());
+        root.addView(forgot,new LinearLayout.LayoutParams(-2,-2));
+
+        if(!organizer()){
+            String profileName=getPreferences(0).getString("profile:name","");
+            if(profileName.isEmpty()){
+                Button create=new Button(this);create.setText("Create New Profile");create.setAllCaps(false);create.setTextColor(0xffffd000);create.setBackgroundColor(Color.TRANSPARENT);
+                create.setOnClickListener(v->createNewProfileDialog());root.addView(create);
+            }else{
+                Button switchProfile=new Button(this);switchProfile.setText("Switch or Create Profile");switchProfile.setAllCaps(false);switchProfile.setTextColor(0xffffd000);switchProfile.setBackgroundColor(Color.TRANSPARENT);
+                switchProfile.setOnClickListener(v->profileSelectorDialog());root.addView(switchProfile);
+            }
+        }
+
+        ImageView flaggedLife=new ImageView(this);flaggedLife.setImageResource(R.drawable.login_flagged_life_logo);
+        flaggedLife.setAdjustViewBounds(true);flaggedLife.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,dp(170));brandParams.topMargin=dp(8);root.addView(flaggedLife,brandParams);
+        setContentView(page);
+    }
+
+    private void attemptLogin(String password){
+        var prefs=securePrefs();
+        String saltText=prefs.getString("auth_password_salt",""), hashText=prefs.getString("auth_password_hash","");
+        if(saltText.isEmpty()||hashText.isEmpty()){setupPasswordDialog();return;}
+        if(password.isEmpty()){notice("Enter your password");return;}
+        io.execute(()->{
+            try{
+                byte[] salt=android.util.Base64.decode(saltText,android.util.Base64.NO_WRAP);
+                byte[] hash=android.util.Base64.decode(hashText,android.util.Base64.NO_WRAP);
+                boolean valid=PasswordAuth.verify(password,salt,hash);
+                runOnUiThread(()->{
+                    if(valid){appUnlocked=true;loginPassword.setText("");openHome();}
+                    else notice("Incorrect password");
+                });
+            }catch(Exception error){runOnUiThread(()->notice("Authentication failed"));}
+        });
+    }
+
+    private void setupPasswordDialog(){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),0,dp(20),0);
+        EditText password=new EditText(this);password.setHint("Create password");password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirm=new EditText(this);confirm.setHint("Confirm password");confirm.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(password);form.addView(confirm);
+        new AlertDialog.Builder(this).setTitle("Set Login Password").setView(form).setCancelable(false)
+            .setPositiveButton("Save",(d,w)->{
+                String value=password.getText().toString(), repeated=confirm.getText().toString();
+                if(value.length()<6){notice("Use at least 6 characters");setupPasswordDialog();return;}
+                if(!value.equals(repeated)){notice("Passwords do not match");setupPasswordDialog();return;}
+                setPassword(value);appUnlocked=true;openHome();
+            }).show();
+    }
+
+    private void setPassword(String password){
+        try{
+            byte[] salt=PasswordAuth.newSalt(), hash=PasswordAuth.hash(password,salt);
+            String recovery=PasswordAuth.newRecoveryCode();
+            byte[] recoverySalt=PasswordAuth.newSalt(), recoveryHash=PasswordAuth.hash(PasswordAuth.normalizeRecoveryCode(recovery),recoverySalt);
+            securePrefs().edit()
+                .putString("auth_password_salt",android.util.Base64.encodeToString(salt,android.util.Base64.NO_WRAP))
+                .putString("auth_password_hash",android.util.Base64.encodeToString(hash,android.util.Base64.NO_WRAP))
+                .putString("auth_recovery_salt",android.util.Base64.encodeToString(recoverySalt,android.util.Base64.NO_WRAP))
+                .putString("auth_recovery_hash",android.util.Base64.encodeToString(recoveryHash,android.util.Base64.NO_WRAP))
+                .remove("app_passcode").apply();
+            new AlertDialog.Builder(this).setTitle("Secure Recovery Code").setMessage(recovery+"\n\nSave this code securely. It can reset your password.").setCancelable(false)
+                .setPositiveButton("Saved",null).show();
+        }catch(Exception error){notice("Could not set password");}
+    }
+
+    private void forgotPasswordDialog(){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),0,dp(20),0);
+        EditText code=new EditText(this);code.setHint("Recovery code");code.setAllCaps(true);
+        EditText password=new EditText(this);password.setHint("New password");password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirm=new EditText(this);confirm.setHint("Confirm password");confirm.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(code);form.addView(password);form.addView(confirm);
+        new AlertDialog.Builder(this).setTitle("Password Recovery").setView(form).setNegativeButton("Cancel",null)
+            .setPositiveButton("Reset",(d,w)->{
+                String recovery=code.getText().toString().trim(), value=password.getText().toString(), repeated=confirm.getText().toString();
+                if(value.length()<6){notice("Use at least 6 characters");return;}
+                if(!value.equals(repeated)){notice("Passwords do not match");return;}
+                var prefs=securePrefs();
+                String saltText=prefs.getString("auth_recovery_salt",""), hashText=prefs.getString("auth_recovery_hash","");
+                if(saltText.isEmpty()||hashText.isEmpty()){notice("No recovery code is configured");return;}
+                io.execute(()->{try{
+                    byte[] salt=android.util.Base64.decode(saltText,android.util.Base64.NO_WRAP), hash=android.util.Base64.decode(hashText,android.util.Base64.NO_WRAP);
+                    if(!PasswordAuth.verify(PasswordAuth.normalizeRecoveryCode(recovery),salt,hash)){runOnUiThread(()->notice("Invalid recovery code"));return;}
+                    runOnUiThread(()->setPassword(value));
+                }catch(Exception error){runOnUiThread(()->notice("Recovery failed"));}});
             }).show();
     }
 

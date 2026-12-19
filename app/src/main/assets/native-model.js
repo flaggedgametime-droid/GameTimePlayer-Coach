@@ -75,7 +75,8 @@ function gameDetails(id) {
   return { ...stats, statNames, statLabels };
 }
 function playerTotals(divisionId, categoryId) {
-  return {players:tournamentPlayerStats(data.games.filter(game=>game.divisionId===divisionId&&game.categoryId===categoryId)),statNames,statLabels};
+  return {players:tournamentPlayerStats(data.games.filter(game=>
+    (!divisionId||game.divisionId===divisionId)&&(!categoryId||game.categoryId===categoryId))),statNames,statLabels};
 }
 
 function personalTotals(id) { return {players:tournamentPlayerStats(data.games).filter(p=>p.playerId===id),statNames,statLabels}; }

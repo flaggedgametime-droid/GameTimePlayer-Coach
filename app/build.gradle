@@ -7,6 +7,7 @@ android {
     productFlavors {
         player { dimension "role"; manifestPlaceholders = [appLabel: "Game Time Player"] }
         coach { dimension "role"; applicationId "com.flaggedlife.gametimecoach"; manifestPlaceholders = [appLabel: "Game Time Coach"] }
+        organizer { dimension "role"; applicationId "com.flaggedlife.gametimeorganizer"; manifestPlaceholders = [appLabel: "Game Time Organizer"] }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
