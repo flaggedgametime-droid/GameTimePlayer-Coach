@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '9.3.3' }
 android {
     namespace 'com.flaggedlife.tournamentscores'
     compileSdk 34
-    defaultConfig { applicationId 'com.flaggedlife.gametimeplayer'; minSdk 26; targetSdk 34; versionCode 5; versionName '1.4' }
+    defaultConfig { applicationId 'com.flaggedlife.gametimeplayer'; minSdk 26; targetSdk 34; versionCode 6; versionName '1.4.1' }
     flavorDimensions "role"
     productFlavors {
         player { dimension "role"; manifestPlaceholders = [appLabel: "Game Time Player"] }
