@@ -509,6 +509,7 @@ public final class MainActivity extends Activity {
             try{
                 getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 displayPhoto(uri);
+                portrait.setVisibility(View.VISIBLE);
                 getPreferences(0).edit().putString("profile:photoUri",uri.toString()).apply();
             }catch(Exception e){Toast.makeText(this,"Cannot open this photo. Choose another image.",Toast.LENGTH_LONG).show();}
             return;
@@ -824,12 +825,7 @@ public final class MainActivity extends Activity {
         content.addView(portrait,size);
         String photo=prefs.getString("profile:photoUri","");
         if(!photo.isEmpty())try{displayPhoto(Uri.parse(photo));}catch(Exception ignored){}
-        button(content,"Choose Profile Photo",()->{
-            var intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            intent.setType("image/*");
-            startActivityForResult(intent,3);
-        });
+        button(content,"Choose Profile Photo",this::chooseProfilePhoto);
 
         String[] keys=coach()?new String[]{"name","team","league"}:new String[]{"name","number","division","category","team","league","primaryPosition","secondaryPosition"};
         Map<String,EditText> edits=new LinkedHashMap<>();
@@ -1199,79 +1195,113 @@ public final class MainActivity extends Activity {
         showLoginScreen();
     }
 
-    private void showLoginScreen(){
-        ScrollView page=new ScrollView(this);
-        page.setFillViewport(true);
-        page.setBackgroundResource(R.drawable.login_field_background);
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(18),dp(10),dp(18),dp(16));
-        page.addView(root,new FrameLayout.LayoutParams(-1,-2));
+    private static final class LoginControl {
+        final View view;
+        final float x,y,width,height;
 
-        ImageView gameTime=new ImageView(this);gameTime.setImageResource(R.drawable.login_game_time_logo);
-        gameTime.setAdjustViewBounds(true);gameTime.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        root.addView(gameTime,new LinearLayout.LayoutParams(-1,dp(92)));
-
-        ImageView portrait=new ImageView(this);portrait.setImageResource(android.R.drawable.ic_menu_myplaces);
-        portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);portrait.setPadding(dp(14),dp(14),dp(14),dp(14));
-        int portraitSize=Math.min(dp(210),Math.round(getResources().getDisplayMetrics().widthPixels*0.58f));
-        GradientDrawable ring=surface(0x26ffffff,0xffffd000,portraitSize/2);
-        portrait.setBackground(ring);
-        root.addView(portrait,new LinearLayout.LayoutParams(portraitSize,portraitSize));
-
-        String photo=getPreferences(0).getString("profile:photoUri","");
-        if(!photo.isEmpty()){
-            try{
-                Uri uri=Uri.parse(photo);BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=2;
-                try(InputStream stream=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(stream,null,options);}
-                try(InputStream stream=getContentResolver().openInputStream(uri)){portrait.setImageBitmap(BitmapFactory.decodeStream(stream));}
-            }catch(Exception ignored){}
+        LoginControl(View view,float x,float y,float width,float height){
+            this.view=view;this.x=x;this.y=y;this.width=width;this.height=height;
         }
+    }
 
-        TextView role=label(root,organizer()?"Organizer Login":coach()?"Coach Login":"Player Login",25,Color.WHITE,true);
-        role.setGravity(Gravity.CENTER);role.setPadding(0,dp(10),0,dp(16));
+    private void addLoginControl(FrameLayout page,List<LoginControl> controls,View view,float x,float y,float width,float height){
+        controls.add(new LoginControl(view,x,y,width,height));
+        page.addView(view,new FrameLayout.LayoutParams(1,1));
+    }
 
+    private void layoutLoginControls(FrameLayout page,List<LoginControl> controls){
+        int width=page.getWidth(),height=page.getHeight();
+        if(width==0||height==0)return;
+        float scale=Math.max(width/768f,height/1396f);
+        float left=(width-768*scale)/2f,top=(height-1396*scale)/2f;
+        for(LoginControl control:controls){
+            FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(
+                Math.round(control.width*scale),Math.round(control.height*scale));
+            params.leftMargin=Math.round(left+control.x*scale);
+            params.topMargin=Math.round(top+control.y*scale);
+            page.updateViewLayout(control.view,params);
+        }
+    }
+
+    private int loginArtwork(){
+        return organizer()?R.drawable.login_background_organizer:
+            coach()?R.drawable.login_background_coach:R.drawable.login_background_player;
+    }
+
+    private void chooseProfilePhoto(){
+        var intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        intent.setType("image/*");
+        startActivityForResult(intent,3);
+    }
+
+    private void showLoginScreen(){
+        FrameLayout page=new FrameLayout(this);
+        page.setBackgroundColor(Color.BLACK);
+        ImageView artwork=new ImageView(this);
+        artwork.setImageResource(loginArtwork());
+        artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        page.addView(artwork,new FrameLayout.LayoutParams(-1,-1));
+        List<LoginControl> controls=new ArrayList<>();
         loginPassword=new EditText(this);loginPassword.setSingleLine();loginPassword.setHint("Enter Password");
-        loginPassword.setTextColor(Color.WHITE);loginPassword.setHintTextColor(0xffe7e7e7);
-        loginPassword.setTypeface(Typeface.DEFAULT);loginPassword.setTextSize(20);
+        loginPassword.setTextColor(Color.WHITE);loginPassword.setHintTextColor(0xffdedede);
+        loginPassword.setTypeface(Typeface.DEFAULT);loginPassword.setTextSize(20);loginPassword.setGravity(Gravity.CENTER_VERTICAL);
         loginPassword.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        loginPassword.setPadding(dp(18),dp(12),dp(58),dp(12));
+        loginPassword.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        loginPassword.setPadding(dp(12),0,dp(8),0);
+        loginPassword.setBackground(surface(0xff050505,Color.TRANSPARENT,dp(4)));
+        addLoginControl(page,controls,loginPassword,178,758,394,78);
+        loginPassword.setOnEditorActionListener((view,action,event)->{
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_GO){attemptLogin(loginPassword.getText().toString());return true;}
+            return false;
+        });
 
-        FrameLayout passwordFrame=new FrameLayout(this);passwordFrame.setBackground(surface(0xB9000000,Color.WHITE,dp(18)));
-        passwordFrame.addView(loginPassword,new FrameLayout.LayoutParams(-1,dp(58),Gravity.CENTER));
-        ImageButton eye=new ImageButton(this);eye.setImageResource(android.R.drawable.ic_menu_view);
-        eye.setScaleType(ImageView.ScaleType.CENTER);eye.setBackgroundColor(Color.TRANSPARENT);
+        View eye=new View(this);
         eye.setContentDescription("Show password");
+        eye.setFocusable(true);
         eye.setOnClickListener(v->{
             boolean hidden=loginPassword.getTransformationMethod() instanceof PasswordTransformationMethod;
             loginPassword.setTransformationMethod(hidden?HideReturnsTransformationMethod.getInstance():PasswordTransformationMethod.getInstance());
-            eye.setContentDescription(hidden?"Hide password":"Show password");loginPassword.setSelection(loginPassword.length());
+            v.setContentDescription(hidden?"Hide password":"Show password");loginPassword.setSelection(loginPassword.length());
         });
-        FrameLayout.LayoutParams eyeParams=new FrameLayout.LayoutParams(dp(58),dp(58),Gravity.CENTER_VERTICAL|Gravity.END);passwordFrame.addView(eye,eyeParams);
-        root.addView(passwordFrame,new LinearLayout.LayoutParams(-1,dp(58)));
+        addLoginControl(page,controls,eye,571,750,115,96);
 
-        Button login=new Button(this);login.setText("Login  ›");login.setAllCaps(false);login.setTextSize(26);login.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        login.setTextColor(Color.WHITE);login.setBackground(surface(0xE50d1727,0xffffd000,dp(28)));
-        LinearLayout.LayoutParams loginParams=new LinearLayout.LayoutParams(-1,dp(64));loginParams.topMargin=dp(18);root.addView(login,loginParams);
+        Button login=new Button(this);login.setText("");login.setAllCaps(false);login.setBackgroundColor(Color.TRANSPARENT);
+        login.setMinWidth(0);login.setMinHeight(0);login.setPadding(0,0,0,0);login.setContentDescription("Login");
+        addLoginControl(page,controls,login,118,873,532,100);
         login.setOnClickListener(v->attemptLogin(loginPassword.getText().toString()));
 
-        Button forgot=new Button(this);forgot.setText("Forgot Password?");forgot.setAllCaps(false);forgot.setTextSize(18);forgot.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        forgot.setTextColor(Color.WHITE);forgot.setBackgroundColor(Color.TRANSPARENT);forgot.setOnClickListener(v->forgotPasswordDialog());
-        root.addView(forgot,new LinearLayout.LayoutParams(-2,-2));
+        View forgot=new View(this);forgot.setContentDescription("Forgot Password");
+        forgot.setOnClickListener(v->forgotPasswordDialog());
+        addLoginControl(page,controls,forgot,222,988,324,62);
 
         if(!organizer()){
             String profileName=getPreferences(0).getString("profile:name","");
-            if(profileName.isEmpty()){
-                Button create=new Button(this);create.setText("Create New Profile");create.setAllCaps(false);create.setTextColor(0xffffd000);create.setBackgroundColor(Color.TRANSPARENT);
-                create.setOnClickListener(v->createNewProfileDialog());root.addView(create);
-            }else{
-                Button switchProfile=new Button(this);switchProfile.setText("Switch or Create Profile");switchProfile.setAllCaps(false);switchProfile.setTextColor(0xffffd000);switchProfile.setBackgroundColor(Color.TRANSPARENT);
-                switchProfile.setOnClickListener(v->profileSelectorDialog());root.addView(switchProfile);
-            }
+            Button profileAction=new Button(this);
+            profileAction.setText(profileName.isEmpty()?"Create New Profile":"Switch or Create Profile");
+            profileAction.setTextColor(0xffffd000);profileAction.setTextSize(14);profileAction.setAllCaps(false);
+            profileAction.setBackgroundColor(Color.TRANSPARENT);profileAction.setPadding(0,0,0,0);
+            profileAction.setOnClickListener(v->{if(profileName.isEmpty())createNewProfileDialog();else profileSelectorDialog();});
+            addLoginControl(page,controls,profileAction,145,1045,478,58);
         }
 
-        ImageView flaggedLife=new ImageView(this);flaggedLife.setImageResource(R.drawable.login_flagged_life_logo);
-        flaggedLife.setAdjustViewBounds(true);flaggedLife.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,dp(170));brandParams.topMargin=dp(8);root.addView(flaggedLife,brandParams);
+        portrait=new ImageView(this);
+        portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        portrait.setContentDescription("Profile photo");
+        portrait.setOutlineProvider(new ViewOutlineProvider(){
+            @Override public void getOutline(View view,Outline outline){outline.setOval(0,0,view.getWidth(),view.getHeight());}
+        });
+        portrait.setClipToOutline(true);
+        portrait.setVisibility(View.GONE);
+        addLoginControl(page,controls,portrait,264,345,230,230);
+        String photo=getPreferences(0).getString("profile:photoUri","");
+        if(!photo.isEmpty())try{displayPhoto(Uri.parse(photo));portrait.setVisibility(View.VISIBLE);}catch(Exception ignored){}
+        View photoAction=new View(this);photoAction.setContentDescription("Choose profile photo");
+        photoAction.setOnClickListener(v->chooseProfilePhoto());
+        addLoginControl(page,controls,photoAction,432,525,100,100);
+        page.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->
+            layoutLoginControls(page,controls));
+        page.post(()->layoutLoginControls(page,controls));
         setContentView(page);
     }
 
