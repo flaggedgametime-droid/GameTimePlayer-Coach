@@ -335,7 +335,13 @@ public final class MainActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     if (isDestroyed() || current!=generation) return;
-                    if (retry.isEmpty()) {busy=false; if (sourceMessage.startsWith("Choose") || sourceMessage.startsWith("Report sync")) status("Watching reports"); return;}
+                    if (retry.isEmpty()) {
+                        busy=false;
+                        syncFailures=0;
+                        if (sourceMessage.startsWith("Choose") || sourceMessage.startsWith("Report sync")) status("Watching reports");
+                        schedulePoll();
+                        return;
+                    }
                     evaluate("ingestReports("+new JSONArray(retry.values())+")", value -> {
                         if (current!=generation) return;
                         JSONObject next=value.getJSONObject("data");
@@ -389,7 +395,7 @@ public final class MainActivity extends Activity {
                 }
                 runOnUiThread(()->{
                     if (isDestroyed() || current!=generation) return;
-                    if (raw.equals(lastSharedSnapshot)) {busy=false; return;}
+                    if (raw.equals(lastSharedSnapshot)) {busy=false; syncFailures=0; schedulePoll(); return;}
                     evaluate("loadTournament("+JSONObject.quote(raw)+")",value->{
                         if (current!=generation) return;
                         tournament=value.getJSONObject("data");
