@@ -713,6 +713,7 @@ public final class MainActivity extends Activity {
         var menu=popup.getMenu();
         java.util.function.BiConsumer<String,Runnable> add=(name,action)->
             menu.add(name).setOnMenuItemClickListener(item->{action.run();return true;});
+        if(coach())add.accept("Live referee scoreboard",()->startActivity(new Intent(this,LiveCoachActivity.class)));
         if(views){
             String[] pages=organizer()?new String[]{"Tournament Log","Scores","Standings","Bracket","Player stats"}:
                 new String[]{"Scores","Standings","Bracket","Player stats"};
@@ -2248,3 +2249,4 @@ public final class MainActivity extends Activity {
         }).show();
     }
 }
+

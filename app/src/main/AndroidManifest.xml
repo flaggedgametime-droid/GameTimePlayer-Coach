@@ -13,6 +13,7 @@
 <data android:mimeType="text/plain"/>
 </intent-filter>
 </activity>
+<activity android:name=".LiveCoachActivity" android:exported="false" android:screenOrientation="portrait" />
 <provider
     android:name="androidx.core.content.FileProvider"
     android:authorities="${applicationId}.fileprovider"
@@ -22,3 +23,5 @@
         android:name="android.support.FILE_PROVIDER_PATHS"
         android:resource="@xml/file_paths" />
 </provider></application></manifest>
+
+
