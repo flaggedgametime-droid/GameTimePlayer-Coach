@@ -1,0 +1,44 @@
+name: Game Time Player Coach Organizer Audit
+on:
+  push:
+    branches: [audit/dome-integration-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Assemble all three isolated APKs
+        run: bash ./gradlew :app:assemblePlayerDebug :app:assembleCoachDebug :app:assembleOrganizerDebug --no-daemon
+      - name: Upload Player APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Game-Time-Player-Audit
+          path: app/build/outputs/apk/player/debug/*.apk
+          if-no-files-found: error
+      - name: Upload Coach APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Game-Time-Coach-Audit
+          path: app/build/outputs/apk/coach/debug/*.apk
+          if-no-files-found: error
+      - name: Upload Organizer APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Game-Time-Organizer-Audit
+          path: app/build/outputs/apk/organizer/debug/*.apk
+          if-no-files-found: error
+      - name: Unit tests
+        run: bash ./gradlew :app:testPlayerDebugUnitTest :app:testCoachDebugUnitTest :app:testOrganizerDebugUnitTest --no-daemon

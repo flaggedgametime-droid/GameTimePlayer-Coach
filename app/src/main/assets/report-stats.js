@@ -18,7 +18,7 @@ const statNames=['points','touchdowns','passingTd','sacks','interceptions','inte
 const statLabels=['Points','TD','Pass TD','Sacks','INT','INT thrown','Penalties','Timeouts','Conversions','Conversion points','Safeties','First downs','Blitzes','Play calls'];
 const blankStats=()=>Object.fromEntries(statNames.map(name=>[name,0]));
 
-function collectReportStats(saved,game) {
+function collectReportStats(saved,game,teams = data.teams) {
   let report;
   try {report=JSON.parse(saved.text);} catch {}
   const log=Array.isArray(report?.log)?report.log.filter(event=>event&&typeof event==='object'):[];
@@ -28,9 +28,18 @@ function collectReportStats(saved,game) {
   const find=(side,id,metadata={})=>{
     if(typeof id!=='string'||!id)return null;
     const teamId=game[side?'awayTeamId':'homeTeamId'];
-    const scheduleRoster=data.teams.find(team=>team.id===teamId)?.roster||[];
+    const scheduleRoster=teams.find(team=>team.id===teamId)?.roster||[];
     const reportRoster=report?.[side?'awayRoster':'homeRoster'];
-    const member=(Array.isArray(reportRoster)?reportRoster:[]).find(player=>player?.id===id)||scheduleRoster.find(player=>player.id===id);
+    const snapshot=Array.isArray(reportRoster)?reportRoster:[];
+    const alias=(p,value)=>{
+      if(typeof value!=='string'||!value)return false;
+      const core=value.replace(/_[0-9]+$/,'');
+      return p?.corePlayerId===core||p?.permanentPlayerId===core;
+    };
+    const historical=snapshot.find(p=>p?.id===id)||snapshot.find(p=>alias(p,id));
+    const member=scheduleRoster.find(p=>p.id===id)||scheduleRoster.find(p=>alias(p,id)||
+      alias(p,historical?.corePlayerId)||alias(p,historical?.permanentPlayerId))||historical;
+    id=member?.id||id;
     const teamName=game[side?'awayTeamName':'homeTeamName'];
     const key=(teamId||teamName)+'\u0000'+id;
     if(!players.has(key))players.set(key,{...blankStats(),name:member?.name||metadata.playerName||metadata.quarterbackName||id,
@@ -75,13 +84,15 @@ function collectReportStats(saved,game) {
 }
 
 
-function tournamentPlayerStats(games) {
+function tournamentPlayerStats(games, reports = resultState().reports || {}, teams = data.teams) {
   const totals=new Map();
-  const reports=resultState().reports||{};
+  const counted=new Set();
   for(const game of games){
+    if(counted.has(game.id))continue;
+    counted.add(game.id);
     const report=reports[game.id];
     if(!report)continue;
-    for(const player of collectReportStats(report,game).players){
+    for(const player of collectReportStats(report,game,teams).players){
       const key=(player.teamId||player.teamName)+'\u0000'+player.playerId;
       if(!totals.has(key))totals.set(key,{...player,...blankStats()});
       const total=totals.get(key);

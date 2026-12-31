@@ -79,7 +79,7 @@ function playerTotals(divisionId, categoryId) {
     (!divisionId||game.divisionId===divisionId)&&(!categoryId||game.categoryId===categoryId))),statNames,statLabels};
 }
 
-function personalTotals(id) { return {players:tournamentPlayerStats(data.games).filter(p=>p.playerId===id),statNames,statLabels}; }
+function personalTotals(id) { return {players:tournamentPlayerStats(data.games).filter(p=>{const member=data.teams.find(t=>t.id===p.teamId)?.roster?.find(m=>m.id===p.playerId);return coreId(member||{id:p.playerId})===coreId({id});}),statNames,statLabels}; }
 
 function coreId(p){
   return String(p.corePlayerId||p.permanentPlayerId||p.playerId||p.id||'').replace(/_\d+$/,'');
@@ -162,3 +162,4 @@ function careerView(history,id,mode,aliases){
     summary:[g.games.size+' GP',...statNames.map((n,i)=>g.values[n]?g.values[n]+' '+statLabels[i]:'').filter(Boolean)].join('   ')
   }))};
 }
+

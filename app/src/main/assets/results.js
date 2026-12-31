@@ -190,6 +190,7 @@ function postScheduleReport(text) {
         try { priorLog = JSON.parse(existing.text).log; } catch {}
         if (!Array.isArray(priorLog) || !priorLog.some(event => typeof event?.type === 'string')) {
           existing.text = text;
+          save();
           return 'Updated stats: ' + game.homeTeamName + ' vs ' + game.awayTeamName;
         }
       }
@@ -235,3 +236,4 @@ function fullBracket(){const cat=currentCategory();if(!cat){$('#body').innerHTML
 function matchCard(m){const r=resultState().reports[m.gameId],g=data.games.find(g=>g.id===m.gameId);return `<div class="match ${r?'finished':''}">${(m.pair||[]).map((id,i)=>`<div>${esc(data.teams.find(t=>t.id===id)?.name||(id===null?'BYE':'Awaiting winner'))}<b>${r?(i?r.away:r.home):''}</b></div>`).join('')}${g?`<small>${new Date(g.scheduledTimeMillis).toLocaleString()} · ${esc(data.fields.find(f=>f.id===g.fieldId)?.name)}</small>${reportViewButton(g)}`:''}</div>`}
 function bracketColumns(b,right){let rounds=b.rounds.slice(0,-1).map((round,r)=>`<section class="bracket-round"><h3>${r===b.rounds.length-2?'Semifinal':'Round '+(r+1)}</h3><div class="round-games">${round.slice(right?round.length/2:0,right?round.length:round.length/2).map(matchCard).join('')}</div></section>`);if(right)rounds.reverse();return rounds.join('')}
 render();
+
