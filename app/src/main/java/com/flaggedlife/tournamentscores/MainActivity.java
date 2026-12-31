@@ -488,7 +488,7 @@ public final class MainActivity extends Activity {
                 if(out==null)throw new IOException("Unable to open file");
                 out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }catch(Exception e){notice("Save failed · "+e.getMessage());return;}
-            notice("Profile file saved");return;
+            notice("JSON file saved");return;
         }
         if(result!=RESULT_OK || response==null || response.getData()==null)return;
         Uri uri=response.getData();
@@ -737,6 +737,10 @@ public final class MainActivity extends Activity {
             if(!selectedGame.isEmpty())add.accept("Back to Tournament Log",()->navigate("Tournament Log"));
             add.accept("Tournament Log",()->navigate("Tournament Log"));
             add.accept("Import tournament",()->picker(false));
+            add.accept("Review coach roster",()->{
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(pick,4);
+            });
             add.accept("Report source",this::reportSettings);
             add.accept("Settings",()->page("Settings"));
             if(tournament!=null)add.accept(division.isEmpty()?"All divisions and categories":"Change division and category",this::chooseLock);
@@ -1474,7 +1478,31 @@ public final class MainActivity extends Activity {
         });
         return teams;
     }
+    private void forwardCoachRoster(String raw){
+        try{
+            JSONObject payload=new JSONObject(raw.trim().replaceFirst("^\\uFEFF",""));
+            JSONArray teams=payload.getJSONArray("teams");
+            if(!"1.0".equals(payload.optString("version"))||teams.length()!=1)throw new JSONException("Choose one Coach roster file.");
+            JSONObject team=teams.getJSONObject(0);
+            JSONArray players=team.getJSONArray("roster");
+            if(team.optString("id").isBlank()||team.optString("tournamentId").isBlank()||team.optString("divisionId").isBlank()||team.optString("categoryId").isBlank()||players.length()>15)
+                throw new JSONException("Roster must identify a tournament, team, division and category and have at most 15 players.");
+            if(tournament!=null&&!tournamentId().equals(team.optString("tournamentId")))throw new JSONException("Open the matching tournament before forwarding this roster.");
+            StringBuilder list=new StringBuilder(team.optString("name")).append("\n");
+            for(JSONObject member:objects(players))list.append("#").append(member.optString("number")).append(" ").append(member.optString("name")).append("\n");
+            String filename="GameTime_"+team.optString("id").replaceAll("[^a-zA-Z0-9_-]","_")+"_Roster.json";
+            new AlertDialog.Builder(this).setTitle("Review coach roster").setMessage(list.toString())
+                .setNegativeButton("Cancel",null).setPositiveButton("Forward to Builder / Manager",(d,w)->sendJsonFile(raw,filename,"Forward roster to organizer software"))
+                .setNeutralButton("Save roster file",(d,w)->{
+                    pendingPlayerJson=raw;
+                    try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,filename),SAVE_PLAYER);}
+                    catch(Exception e){pendingPlayerJson=null;notice("Unable to open file saver");}
+                }).show();
+        }catch(Exception error){notice("Roster not forwarded: "+error.getMessage());}
+    }
+
     private void preview(String raw){
+        if(organizer()){forwardCoachRoster(raw);return;}
         try{
             JSONArray existing=new JSONArray();
             for(String id:teamsLocal().keySet())existing.put(new JSONObject().put("id",id).put("roster",getTeamRoster(id)));
@@ -1599,6 +1627,9 @@ public final class MainActivity extends Activity {
     }
 
     private void sendPlayerFile(String json,String fileName){
+        sendJsonFile(json,fileName,"Send profile to coach");
+    }
+    private void sendJsonFile(String json,String fileName,String chooserTitle){
         try{
             File dir=new File(getCacheDir(),"profiles/"+UUID.randomUUID());
             if(!dir.mkdirs())throw new IOException("Cannot create attachment");
@@ -1611,7 +1642,7 @@ public final class MainActivity extends Activity {
             send.putExtra(Intent.EXTRA_STREAM,uri);
             send.setClipData(android.content.ClipData.newUri(getContentResolver(),fileName,uri));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send,"Send profile to coach"));
+            startActivity(Intent.createChooser(send,chooserTitle));
         }catch(Exception e){notice("Send failed · "+e.getMessage());}
     }
 
