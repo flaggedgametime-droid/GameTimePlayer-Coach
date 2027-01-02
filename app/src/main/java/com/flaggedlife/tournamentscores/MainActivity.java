@@ -688,6 +688,8 @@ public final class MainActivity extends Activity {
         views.setAllCaps(false);views.setText("Select view ▾");views.setTextColor(INK);
         views.setBackgroundTintList(ColorStateList.valueOf(0xfff0ead9));
         views.setOnClickListener(v->openMenu(v,true));bar.addView(views);
+        // Keep the original menu route, and expose the same action immediately on Coach screens.
+        if(coach())button(shell,"Live referee scoreboard",this::openLiveCoach);
         sourceStatus=null;
         scroll=new ScrollView(this);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
@@ -720,12 +722,15 @@ public final class MainActivity extends Activity {
         selectedGame="";selectedRosterTeam="";render(false);
     }
     private void openHome(){if(organizer())navigate("Tournament Log");else page("Profile");}
+    private void openLiveCoach(){
+        if(coach())startActivity(new Intent(this,LiveCoachActivity.class));
+    }
     private void openMenu(android.view.View anchor,boolean views){
         PopupMenu popup=new PopupMenu(this,anchor);
         var menu=popup.getMenu();
         java.util.function.BiConsumer<String,Runnable> add=(name,action)->
             menu.add(name).setOnMenuItemClickListener(item->{action.run();return true;});
-        if(coach())add.accept("Live referee scoreboard",()->startActivity(new Intent(this,LiveCoachActivity.class)));
+        if(coach())add.accept("Live referee scoreboard",this::openLiveCoach);
         if(views){
             String[] pages=organizer()?new String[]{"Tournament Log","Scores","Standings","Bracket","Player stats"}:
                 new String[]{"Scores","Standings","Bracket","Player stats"};

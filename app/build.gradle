@@ -2,13 +2,14 @@ plugins { id 'com.android.application' version '9.3.3' }
 android {
     namespace 'com.flaggedlife.tournamentscores'
     compileSdk 36
-    defaultConfig { applicationId 'com.flaggedlife.audit.gametimeplayer'; minSdk 26; targetSdk 34; versionCode 12; versionName '1.5-audit-live' }
+    defaultConfig { applicationId 'com.flaggedlife.audit.gametimeplayer'; minSdk 26; targetSdk 34; versionCode 13; versionName '1.5-audit-live2' }
     flavorDimensions "role"
     productFlavors {
         player { dimension "role"; manifestPlaceholders = [appLabel: "Game Time Player Audit"] }
         coach { dimension "role"; applicationId "com.flaggedlife.audit.gametimecoach"; manifestPlaceholders = [appLabel: "Game Time Coach Audit"] }
         organizer { dimension "role"; applicationId "com.flaggedlife.audit.gametimeorganizer"; manifestPlaceholders = [appLabel: "Game Time Organizer Audit"] }
     }
+    testOptions { unitTests.includeAndroidResources = true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {
@@ -17,6 +18,7 @@ dependencies {
     implementation 'androidx.profileinstaller:profileinstaller:1.4.0'
     implementation 'androidx.collection:collection-jvm:1.4.4'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 
 
